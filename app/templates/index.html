@@ -1,0 +1,468 @@
+{% extends "base.html" %}
+{% block content %}
+{% set phase_frozen = d.phase == 'frozen' %}
+
+<!-- ===================== 状态总览 ===================== -->
+<section class="chips">
+  <div class="chip chip-phase {{ 'chip-frozen' if phase_frozen else 'chip-setup' }}">
+    付息名册：<b>{{ '已冻结' if phase_frozen else '未冻结（演练准备中）' }}</b>
+    {% if phase_frozen and d.meta.frozen_at %}<span class="chip-extra">冻结于 {{ d.meta.frozen_at }}</span>{% endif %}
+  </div>
+  <div class="chip">每张票息 <b>{{ d.coupon }}</b> 分 <span class="muted">({{ d.coupon|yuan }} 元/张)</span></div>
+  <div class="chip">账户 <b>{{ d.stats.account_count }}</b> 户</div>
+  <div class="chip">成交 <b>{{ d.stats.trade_count }}</b> 笔 · 已过户 {{ d.stats.transferred_count }} · 待过户 {{ d.stats.pending_transfer_count }}</div>
+  <div class="chip">名册票息合计 <b>{{ d.stats.coupon_total_cents|fen }}</b> 分 <span class="muted">({{ d.stats.coupon_total_cents|yuan }} 元)</span></div>
+  <div class="chip">补息合计 <b>{{ d.stats.makeup_total_cents|fen }}</b> 分 <span class="muted">({{ d.stats.makeup_total_cents|yuan }} 元)</span></div>
+  <div class="chip {{ 'chip-bad' if d.stats.short_group_count else 'chip-ok' }}">
+    结算组 {{ d.stats.settled_group_count }}/{{ d.stats.group_count }} 已结清
+    {% if d.stats.short_group_count %} · 缺款组 {{ d.stats.short_group_count }} · 缺款 {{ d.stats.short_total_cents|fen }} 分{% endif %}
+  </div>
+</section>
+
+<!-- ===================== ① 账户台账 ===================== -->
+<section class="card" id="accounts">
+  <div class="card-head">
+    <h2>① 账户台账：期初持仓 · 备付款 · 票息 · 补息 · 缺款</h2>
+    <p class="card-desc">
+      先填各户<b>期初持仓（张）</b>与<b>备付款（整数分）</b>；冻结后本表同时给出各户按名册核算的
+      <b>票息</b>、补息应收/应付、组内净额与<b>缺款</b>。金额均以整数分记账。
+    </p>
+  </div>
+
+  <form method="post" action="{{ url_for('account_add') }}" class="form-grid form-add-account">
+    <div class="field">
+      <label>账户代码</label>
+      <input name="code" type="text" placeholder="如 I" required maxlength="16">
+    </div>
+    <div class="field field-grow">
+      <label>账户名称</label>
+      <input name="name" type="text" placeholder="如 壬 · 某某机构" required maxlength="40">
+    </div>
+    <div class="field">
+      <label>期初持仓（张）</label>
+      <input name="opening_qty" type="number" min="0" step="1" value="0" required>
+    </div>
+    <div class="field">
+      <label>备付款（分）</label>
+      <input name="provision_cents" type="number" min="0" step="1" value="0" required>
+    </div>
+    <div class="field field-btn">
+      <button class="btn btn-primary" type="submit">新增账户</button>
+    </div>
+  </form>
+
+  <div class="table-scroll">
+    <table class="data table-accounts">
+      <thead>
+        <tr>
+          <th>账户</th>
+          <th class="num">期初持仓<br>(张)</th>
+          <th class="num">当前持仓<br>(张)</th>
+          <th class="num">冻结名册持仓<br>(张)</th>
+          <th class="num">票息<br>(分)</th>
+          <th class="num">补息应付<br>(分)</th>
+          <th class="num">补息应收<br>(分)</th>
+          <th class="num">组内净额<br>(+净付/−净收,分)</th>
+          <th class="num">备付款余额<br>(分)</th>
+          <th class="num">缺款<br>(分)</th>
+          <th class="col-actions">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for a in d.accounts %}
+        <tr class="{{ 'row-short' if d.short_by_account.get(a.id, 0) > 0 }}">
+          <td class="cell-account">
+            <span class="code-badge">{{ a.code }}</span>
+            <span>{{ a.name }}</span>
+          </td>
+          <td class="num">{{ a.opening_holding|fen }}</td>
+          <td class="num">{{ a.current_holding|fen }}
+            {% if a.transfer_delta != 0 %}<span class="delta {{ 'delta-in' if a.transfer_delta > 0 else 'delta-out' }}">
+              ({{ '+' if a.transfer_delta > 0 }}{{ a.transfer_delta }})</span>{% endif %}
+          </td>
+          <td class="num">
+            {% if a.registered_holding is not none %}{{ a.registered_holding|fen }}
+            {% else %}<span class="muted">冻结后生成</span>{% endif %}
+          </td>
+          <td class="num">{{ a.coupon_cents|fen }}
+            <div class="sub-money">{{ a.coupon_cents|yuan }} 元</div>
+          </td>
+          <td class="num">{{ a.makeup_pay_cents|fen }}</td>
+          <td class="num">{{ a.makeup_recv_cents|fen }}</td>
+          <td class="num">
+            {% set net = d.net_by_account.get(a.id) %}
+            {% if net is not none %}
+              <span class="net {{ 'net-pay' if net > 0 else ('net-recv' if net < 0 else 'net-zero') }}">
+                {{ '+' if net > 0 }}{{ net|fen }}
+              </span>
+            {% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td class="num strong">{{ a.provision_cents|fen }}
+            <div class="sub-money">{{ a.provision_cents|yuan }} 元</div>
+          </td>
+          <td class="num">
+            {% set gap = d.short_by_account.get(a.id, 0) %}
+            {% if gap > 0 %}<span class="bad-text strong">{{ gap|fen }}</span>{% else %}<span class="muted">0</span>{% endif %}
+          </td>
+          <td class="col-actions">
+            {% if not phase_frozen %}
+            <form class="inline-form" method="post" action="{{ url_for('account_setup', account_id=a.id) }}"
+                  title="冻结前可直接修改期初持仓与备付款">
+              <input name="opening_qty" type="number" min="0" step="1" value="{{ a.opening_holding }}" aria-label="期初持仓">
+              <input name="provision_cents" type="number" min="0" step="1" value="{{ a.provision_cents }}" aria-label="备付款分">
+              <button class="btn btn-mini" type="submit">保存参数</button>
+            </form>
+            {% endif %}
+            <form class="inline-form" method="post" action="{{ url_for('account_topup', account_id=a.id) }}"
+                  onsubmit="return confirm('确认给账户 {{ a.code }} 补款？');" title="缺款补款 / 追加备付款">
+              <input name="amount_cents" type="number" min="1" step="1" placeholder="补款分" aria-label="补款金额（分）">
+              <button class="btn btn-mini btn-warn" type="submit">补款</button>
+            </form>
+            {% if a.topup_cents > 0 %}<div class="sub-money">累计补款 {{ a.topup_cents|fen }} 分</div>{% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="11" class="empty">暂无账户。可点右上角「载入合成样例」，或在上方表单手工添加。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===================== ② 成交与过户 ===================== -->
+<section class="card" id="trades">
+  <div class="card-head">
+    <h2>② 含息成交录入与逐笔过户</h2>
+    <p class="card-desc">
+      在冻结付息名册<b>之前</b>录入含息成交；每笔成交可随时单独「报过户」，冻结前报的过户计入冻结名册实有持仓，
+      冻结后报的过户标记为跨登记过户，<b>名册与补息照旧</b>。
+    </p>
+  </div>
+
+  {% if not phase_frozen %}
+  <form method="post" action="{{ url_for('trade_add') }}" class="form-grid form-add-trade">
+    <div class="field">
+      <label>成交编号</label>
+      <input name="ref" type="text" placeholder="如 T07" required maxlength="20">
+    </div>
+    <div class="field field-grow">
+      <label>买方账户</label>
+      <select name="buyer_id" required>
+        {% for a in d.accounts %}<option value="{{ a.id }}">{{ a.code }} · {{ a.name }}（买）</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field field-grow">
+      <label>卖方账户</label>
+      <select name="seller_id" required>
+        {% for a in d.accounts %}<option value="{{ a.id }}">{{ a.code }} · {{ a.name }}（卖）</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label>成交张数</label>
+      <input name="qty" type="number" min="1" step="1" placeholder="张" required>
+    </div>
+    <div class="field field-btn">
+      <button class="btn btn-primary" type="submit">录含息成交</button>
+    </div>
+  </form>
+  {% else %}
+  <div class="notice notice-info">名册已冻结：本付息周期的成交录入已关闭；仍可对未过户成交逐笔报过户（跨登记）。如需重新录单，请「清空重置」或载入样例开始新一轮。</div>
+  {% endif %}
+
+  <div class="table-scroll">
+    <table class="data">
+      <thead>
+        <tr>
+          <th>成交编号</th>
+          <th>买方</th>
+          <th>卖方</th>
+          <th class="num">张数</th>
+          <th>过户状态 / 阶段</th>
+          <th class="num">每张票息<br>(分)</th>
+          <th class="num">补息金额<br>(分)</th>
+          <th>补息 / 组</th>
+          <th class="col-actions">逐笔过户</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for t in d.trades %}
+        <tr>
+          <td class="strong">{{ t.ref }}</td>
+          <td><span class="code-badge">{{ t.buyer_code }}</span> {{ t.buyer_name }}</td>
+          <td><span class="code-badge">{{ t.seller_code }}</span> {{ t.seller_name }}</td>
+          <td class="num">{{ t.qty|fen }}</td>
+          <td>
+            {% if t.status == 'transferred' %}
+              <span class="tag tag-ok">已过户</span>
+              <div class="sub-money">
+                {{ '冻结前' if t.transfer_phase == 'before_freeze' else '冻结后·跨登记' }}
+                {% if t.transferred_at %} · {{ t.transferred_at }}{% endif %}
+              </div>
+            {% else %}
+              <span class="tag tag-warn">未过户</span>
+              <div class="sub-money">{{ '冻结前报过户 → 计入名册' if not phase_frozen else '冻结后报过户 → 跨登记，补息不变' }}</div>
+            {% endif %}
+          </td>
+          <td class="num">{{ t.coupon_per_bond_cents|fen if t.coupon_per_bond_cents is not none else '—' }}</td>
+          <td class="num">
+            {% if t.makeup_cents %}{{ t.makeup_cents|fen }}{% else %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td>
+            {% if t.makeup_status == 'pending' %}
+              <span class="tag tag-warn">补息待结</span>
+              {% if t.group_label %}<span class="group-pill">{{ t.group_label }}</span>{% endif %}
+            {% elif t.makeup_status == 'settled' %}
+              <span class="tag tag-ok">补息已结</span>
+              {% if t.group_label %}<span class="group-pill">{{ t.group_label }}</span>{% endif %}
+            {% else %}<span class="muted">无补息（已按时过户）</span>{% endif %}
+          </td>
+          <td class="col-actions">
+            {% if t.status == 'recorded' %}
+            <form method="post" action="{{ url_for('trade_transfer', trade_id=t.id) }}"
+                  onsubmit="return confirm('确认对成交 {{ t.ref }}（{{ t.qty }} 张）逐笔报过户？');">
+              <button class="btn btn-mini btn-primary" type="submit">报过户</button>
+            </form>
+            {% else %}
+              <span class="muted">已办理</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="9" class="empty">暂无成交。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ===================== ③ 冻结 ===================== -->
+<section class="card card-freeze" id="freeze">
+  <div class="card-head">
+    <h2>③ 冻结付息名册 · 核算票息与补息</h2>
+  </div>
+  {% if not phase_frozen %}
+  <div class="freeze-rule">
+    冻结动作在一个事务内完成：① 以<b>当前实有持仓</b>（期初 + 已报过户）定格付息名册，按「名册持仓 × 每张票息」核算各户发行票息；
+    ② 对所有<b>仍未过户</b>的成交，按「成交张数 × 每张票息」生成<b>卖方 → 买方</b>补息；
+    ③ 按补息往来图的连通分量（含间接往来）划分结算组并计算户净额。冻结后过户仍可逐笔办理，但名册、票息与补息全部定格。
+  </div>
+  <form method="post" action="{{ url_for('freeze') }}" class="form-row freeze-form">
+    <div class="field">
+      <label>每张票息（整数分/张）</label>
+      <input name="coupon_cents" type="number" min="1" step="1" value="{{ d.coupon or 400 }}" required>
+    </div>
+    <button class="btn btn-outline btn-large btn-save-coupon" type="submit"
+            formaction="{{ url_for('params_coupon') }}">仅保存票息</button>
+    <button class="btn btn-danger btn-large" type="submit"
+            onclick="return confirm('冻结后名册与补息将定格，确定冻结付息名册？');">
+      冻结名册并核算
+    </button>
+    <div class="freeze-preview hint">
+      冻结前已有 <b>{{ d.stats.transferred_count }}</b> 笔过户；
+      将有 <b>{{ d.stats.pending_transfer_count }}</b> 笔未过户成交生成补息。
+    </div>
+  </form>
+  {% else %}
+  <div class="frozen-banner">
+    <span class="tag tag-ok">名册已冻结</span>
+    冻结时间 <b>{{ d.meta.frozen_at }}</b> · 每张票息 <b>{{ d.coupon }}</b> 分/张
+    （{{ d.coupon|yuan }} 元）· 名册票息合计 <b>{{ d.stats.coupon_total_cents|fen }}</b> 分
+    · 未过户成交补息合计 <b>{{ d.stats.makeup_total_cents|fen }}</b> 分
+    · 结算组 <b>{{ d.stats.group_count }}</b> 个
+  </div>
+  <div class="table-scroll">
+    <table class="data data-compact">
+      <thead><tr><th>账户</th><th class="num">名册持仓（张）</th><th class="num">每张票息（分）</th><th class="num">发行票息（分）</th><th class="num">折合元</th></tr></thead>
+      <tbody>
+      {% for a in d.accounts if a.entitlement %}
+        <tr>
+          <td><span class="code-badge">{{ a.code }}</span> {{ a.name }}</td>
+          <td class="num">{{ a.entitlement.registered_holding|fen }}</td>
+          <td class="num">{{ a.entitlement.coupon_per_bond_cents|fen }}</td>
+          <td class="num strong">{{ a.entitlement.coupon_cents|fen }}</td>
+          <td class="num">{{ a.entitlement.coupon_cents|yuan }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<!-- ===================== ④ 分组结算 ===================== -->
+<section class="card" id="settle">
+  <div class="card-head">
+    <h2>④ 补息分组 · 户净额 · 备付款同时收付</h2>
+    <p class="card-desc">
+      有直接或间接补息往来的账户同组；组内按户轧差后<b>同时</b>收付备付款。
+      任一净付款户缺款，<b>整组待付</b>并显示缺款；其余组照常办理。补款后点续办即可。
+      每组独立事务、状态持久化；办理中断（含进程重启）后续办，已结清组只付一次。
+    </p>
+  </div>
+
+  {% if phase_frozen %}
+  <form method="post" action="{{ url_for('settle_run') }}" class="form-row settle-form">
+    <div class="field fault-field">
+      <label>中断演练（可选）：结清 <input name="fault_after" type="number" min="1" step="1" placeholder="N" class="input-tiny"> 个组后模拟中断</label>
+    </div>
+    <button class="btn btn-primary btn-large" type="submit">逐组办理 / 续办全部待付组</button>
+    <span class="hint">留空故障数 = 一次办完全部可付组；缺款组会自动跳过并标记。</span>
+  </form>
+  {% endif %}
+
+  <div class="group-list">
+  {% for g in d.groups %}
+    <div class="group-card status-{{ g.status }}">
+      <div class="group-head">
+        <div class="group-title">
+          <span class="group-label">{{ g.label }}</span>
+          {% if g.status == 'settled' %}
+            <span class="tag tag-ok">已结清</span>
+            <span class="hint">结清于 {{ g.settled_at }} · 结算单 S{{ d.settlement_by_group[g.id].id if d.settlement_by_group.get(g.id) else '?' }}</span>
+          {% elif g.status == 'short' %}
+            <span class="tag tag-bad">缺款 · 整组待付</span>
+            <span class="hint">
+              {% if g.live_short_total_cents > 0 %}当前缺款 {{ g.live_short_total_cents|fen }} 分
+              （{{ g.live_short_total_cents|yuan }} 元）{% else %}缺款已补足，点击续办即可结清{% endif %}
+            </span>
+          {% else %}
+            <span class="tag tag-warn">待付</span>
+            {% if g.live_short_total_cents > 0 %}<span class="tag tag-bad">预判缺款 {{ g.live_short_total_cents|fen }} 分</span>{% endif %}
+            <span class="hint">补息毛额 {{ g.gross_total_cents|fen }} 分</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="table-scroll">
+      <table class="data data-compact">
+        <thead>
+          <tr>
+            <th>组内账户</th>
+            <th class="num">补息应付（毛，分）</th>
+            <th class="num">补息应收（毛，分）</th>
+            <th class="num">户净额（+净付 / −净收，分）</th>
+            <th class="num">当前备付款（分）</th>
+            <th class="num">缺款（分）</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for m in g.members %}
+          <tr class="{{ 'row-short' if m.live_shortfall_cents > 0 }}">
+            <td><span class="code-badge">{{ m.account_code }}</span> {{ m.account_name }}</td>
+            <td class="num">{{ m.gross_pay_cents|fen }}</td>
+            <td class="num">{{ m.gross_receive_cents|fen }}</td>
+            <td class="num">
+              <span class="net {{ 'net-pay' if m.net_cents > 0 else ('net-recv' if m.net_cents < 0 else 'net-zero') }}">
+                {{ '+' if m.net_cents > 0 else '' }}{{ m.net_cents|fen }}
+              </span>
+            </td>
+            <td class="num">{{ m.provision_cents|fen }}</td>
+            <td class="num">
+              {% if m.live_shortfall_cents > 0 %}<span class="bad-text strong">{{ m.live_shortfall_cents|fen }}</span>
+              {% else %}<span class="muted">—</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if g.status == 'settled' %}
+        <div class="group-foot group-foot-ok">
+          ✓ 已按户净额同时收付备付款，组内补息义务全部结清；重复办理不会再次付款。
+        </div>
+      {% elif g.live_short_total_cents > 0 %}
+        <div class="group-foot group-foot-bad">
+          ⚠ 按当前备付款预判，该组净付款户缺款合计 <b>{{ g.live_short_total_cents|fen }}</b> 分
+          （{{ g.live_short_total_cents|yuan }} 元）。办理时任一净付款户缺款即<b>整组待付</b>、组内不发生收付；
+          请在上方①账户台账对红色缺款户填写「补款」，再点「逐组办理 / 续办」。其他组不受影响、照常办理。
+        </div>
+      {% elif g.status == 'short' %}
+        <div class="group-foot group-foot-pending">
+          缺款已补足，当前备付款已满足本组户净额；点击「逐组办理 / 续办」即可结清。
+        </div>
+      {% else %}
+        <div class="group-foot group-foot-pending">
+          待办理：当前各净付款户备付款充足，点击上方按钮后本组将按户净额同时收付、一次结清。
+        </div>
+      {% endif %}
+    </div>
+  {% else %}
+    <div class="empty-box">
+      {% if phase_frozen %}
+        冻结时没有未过户成交，因此没有补息结算组（所有成交均已在冻结前过户）。
+      {% else %}
+        冻结名册后，这里会按补息往来自动生成结算组与户净额。
+      {% endif %}
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
+<!-- ===================== ⑤ 留账与日志 ===================== -->
+<section class="card" id="ledger">
+  <div class="card-head">
+    <h2>⑤ 结算留账：结算单 · 分录 · 备付款流水 · 事件日志</h2>
+  </div>
+
+  <h3 class="sub-h">结算单（每组一张，唯一）</h3>
+  <div class="table-scroll">
+    <table class="data data-compact">
+      <thead><tr><th>结算单号</th><th>组</th><th>办理时间</th><th>备注</th></tr></thead>
+      <tbody>
+      {% for s in d.settlements %}
+        <tr><td class="strong">S{{ s.id }}</td><td><span class="group-pill">{{ s.group_label }}</span></td>
+          <td>{{ s.created_at }}</td><td class="muted">{{ s.note }}</td></tr>
+      {% else %}<tr><td colspan="4" class="empty">尚无结算单。</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="sub-h">结算分录（按户净额，负=备付款付出 / 正=收入）</h3>
+  <div class="table-scroll">
+    <table class="data data-compact">
+      <thead><tr><th>结算单</th><th>组</th><th>账户</th><th class="num">净额收付（分）</th><th class="num">结算后备付款（分）</th></tr></thead>
+      <tbody>
+      {% for l in d.lines %}
+        <tr>
+          <td>S{{ l.settlement_pk }}</td><td><span class="group-pill">{{ l.group_label }}</span></td>
+          <td><span class="code-badge">{{ l.account_code }}</span> {{ l.account_name }}</td>
+          <td class="num {{ 'bad-text' if l.delta_cents < 0 else 'ok-text' }}">{{ '+' if l.delta_cents > 0 else '' }}{{ l.delta_cents|fen }}</td>
+          <td class="num strong">{{ l.balance_after_cents|fen }}</td>
+        </tr>
+      {% else %}<tr><td colspan="5" class="empty">尚无结算分录。</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="sub-h">备付款流水（最近 100 条）</h3>
+  <div class="table-scroll">
+    <table class="data data-compact">
+      <thead><tr><th>时间</th><th>账户</th><th>类型</th><th class="num">变动（分）</th><th class="num">余额（分）</th><th>摘要</th></tr></thead>
+      <tbody>
+      {% for m in d.movements %}
+        <tr>
+          <td class="nowrap">{{ m.created_at }}</td>
+          <td><span class="code-badge">{{ m.account_code }}</span></td>
+          <td>
+            {% if m.kind == 'init_provision' %}<span class="tag tag-muted">期初/调整</span>
+            {% elif m.kind == 'topup' %}<span class="tag tag-warn">补款</span>
+            {% else %}<span class="tag tag-ok">组净额结算</span>{% endif %}
+          </td>
+          <td class="num {{ 'bad-text' if m.delta_cents < 0 else 'ok-text' }}">{{ '+' if m.delta_cents > 0 else '' }}{{ m.delta_cents|fen }}</td>
+          <td class="num">{{ m.balance_after_cents|fen }}</td>
+          <td class="muted">{{ m.ref or '—' }}</td>
+        </tr>
+      {% else %}<tr><td colspan="6" class="empty">尚无资金流水。</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3 class="sub-h">事件日志（最近 50 条）</h3>
+  <div class="event-log">
+    {% for e in d.events %}
+      <div class="event-line event-{{ e.kind }}">
+        <span class="event-ts">{{ e.ts }}</span><span class="event-kind">[{{ e.kind }}]</span><span>{{ e.message }}</span>
+      </div>
+    {% else %}<div class="empty">暂无事件。</div>{% endfor %}
+  </div>
+</section>
+{% endblock %}

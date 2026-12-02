@@ -1,0 +1,26 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bond-coupon-drill:1.0.0
+    container_name: bond-coupon-drill
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # SQLite 账套放在命名卷 /data 中，容器重启/重建后账目保留
+      DRILL_DB: /data/drill.db
+      SEED_SAMPLE: "1"
+      FLASK_SECRET: bond-coupon-drill-demo-secret
+    volumes:
+      - drill-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  drill-data:
+    name: bond-coupon-drill-data

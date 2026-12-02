@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}含息债券 · 过户补息演练台{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark">券</span>
+      <div>
+        <div class="brand-title">含息债券 · 单券过户与补息演练台</div>
+        <div class="brand-sub">Flask + SQLite 留账 · 整数分记账 · 分组净额结算 · 中断可续办</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <form method="post" action="{{ url_for('admin_load_sample') }}"
+            onsubmit="return confirm('载入合成样例会重置当前全部账目，确定继续？');">
+        <button class="btn btn-secondary" type="submit">载入合成样例</button>
+      </form>
+      <form method="post" action="{{ url_for('admin_reset') }}"
+            onsubmit="return confirm('清空全部数据并重建空账套，确定继续？');">
+        <button class="btn btn-ghost" type="submit">清空重置</button>
+      </form>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      <div class="flash-stack">
+        {% for category, message in messages %}
+          <div class="flash flash-{{ category }}">
+            <span class="flash-dot"></span>{{ message }}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+
+  {% block content %}{% endblock %}
+
+  <footer class="footer">
+    记账口径：金额一律为整数「分」，张数为整数；页面「元」仅为展示换算。
+    每个结算组在单个 SQLite 事务内完成，已结清组幂等跳过；进程中断后重启点击「逐组办理 / 续办」即可。
+  </footer>
+</main>
+</body>
+</html>
